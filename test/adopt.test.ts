@@ -2,10 +2,12 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -18,6 +20,20 @@ import {
   writeConfig,
 } from "../src/format/config.js";
 import { gitText, runGit } from "../src/git.js";
+import { packageRoot } from "../src/skills/catalog.js";
+
+function packagedSkillBody(id: string): string {
+  return readFileSync(join(packageRoot(), "skills", id, "SKILL.md"), "utf8");
+}
+
+function installSkillCopy(repo: string, dir: string): void {
+  mkdirSync(join(repo, dir, "tembiter-sync"), { recursive: true });
+  writeFileSync(
+    join(repo, dir, "tembiter-sync", "SKILL.md"),
+    packagedSkillBody("tembiter-sync"),
+    "utf8",
+  );
+}
 
 const cliPath = join(dirname(fileURLToPath(import.meta.url)), "..", "src", "cli.js");
 
@@ -179,7 +195,16 @@ describe("tembiter adopt", () => {
       .split("\n")
       .filter((line) => line.length > 0)
       .sort();
-    assert.deepEqual(committedFiles, [".gitignore", ".tembiter/config.json"]);
+    assert.deepEqual(committedFiles, [
+      ".agents/skills/tembiter-sync/SKILL.md",
+      ".gitignore",
+      ".tembiter/config.json",
+    ]);
+    assert.equal(
+      readFileSync(join(project.repo, ".agents", "skills", "tembiter-sync", "SKILL.md"), "utf8"),
+      packagedSkillBody("tembiter-sync"),
+    );
+    assert.equal(existsSync(join(project.repo, ".claude")), false);
     assert.match(
       gitText(["show", "HEAD:.gitignore"], { cwd: project.repo, env: template.env }),
       /^\.tembiter\/sync\/$/m,
@@ -401,7 +426,8 @@ describe("tembiter adopt", () => {
         version: template.tag,
       },
     });
-    runGit(["add", ".tembiter"], { cwd: project.repo, env: template.env });
+    installSkillCopy(project.repo, join(".agents", "skills"));
+    runGit(["add", ".tembiter", ".agents"], { cwd: project.repo, env: template.env });
     runGit(["commit", "-m", "already connected"], { cwd: project.repo, env: template.env });
     const before = gitText(["rev-parse", "HEAD"], { cwd: project.repo, env: template.env });
 
@@ -429,6 +455,95 @@ describe("tembiter adopt", () => {
       env: template.env,
     });
     assert.equal(porcelain, "");
+  });
+
+  it("installs the skill on an already-connected project that lacks it", () => {
+    const root = tempDir();
+    const template = createTaggedTemplate(root);
+    const project = createProjectFixture(root, template.env);
+    writeConfig(project.repo, {
+      formatVersion: 1,
+      kind: "project",
+      template: {
+        identity: template.repo,
+        version: template.tag,
+      },
+    });
+    writeFileSync(join(project.repo, ".gitignore"), ".tembiter/sync/\n", "utf8");
+    runGit(["add", ".tembiter", ".gitignore"], { cwd: project.repo, env: template.env });
+    runGit(["commit", "-m", "already connected"], { cwd: project.repo, env: template.env });
+
+    const result = runCli(
+      ["adopt", "--template", template.repo, "--tag", template.tag, "--project", project.repo],
+      template.env,
+    );
+
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(
+      gitText(["diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD"], {
+        cwd: project.repo,
+        env: template.env,
+      })
+        .split("\n")
+        .filter((line) => line.length > 0),
+      [".agents/skills/tembiter-sync/SKILL.md"],
+    );
+    assert.equal(
+      gitText(["status", "--porcelain"], { cwd: project.repo, env: template.env }),
+      "",
+    );
+  });
+
+  it("copies the skill into .claude/skills and replaces an old symlink", () => {
+    const root = tempDir();
+    const template = createTaggedTemplate(root);
+    const project = createProjectFixture(root, template.env);
+    mkdirSync(join(project.repo, ".agents", "skills", "tembiter-sync"), { recursive: true });
+    writeFileSync(
+      join(project.repo, ".agents", "skills", "tembiter-sync", "SKILL.md"),
+      "older copy\n",
+      "utf8",
+    );
+    mkdirSync(join(project.repo, ".claude", "skills"), { recursive: true });
+    symlinkSync(
+      "../../.agents/skills/tembiter-sync",
+      join(project.repo, ".claude", "skills", "tembiter-sync"),
+    );
+    runGit(["add", ".agents", ".claude"], { cwd: project.repo, env: template.env });
+    runGit(["commit", "-m", "older skill"], { cwd: project.repo, env: template.env });
+    writeFileSync(join(project.repo, "unrelated.txt"), "staged elsewhere\n", "utf8");
+    runGit(["add", "unrelated.txt"], { cwd: project.repo, env: template.env });
+
+    const result = runCli(
+      ["adopt", "--template", template.repo, "--tag", template.tag, "--project", project.repo],
+      template.env,
+    );
+
+    assert.equal(result.status, 0, result.stderr);
+    const hostPath = join(project.repo, ".claude", "skills", "tembiter-sync");
+    assert.equal(lstatSync(hostPath).isSymbolicLink(), false);
+    assert.equal(
+      readFileSync(join(hostPath, "SKILL.md"), "utf8"),
+      packagedSkillBody("tembiter-sync"),
+    );
+    const committed = gitText(["diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD"], {
+      cwd: project.repo,
+      env: template.env,
+    })
+      .split("\n")
+      .filter((line) => line.length > 0)
+      .sort();
+    assert.deepEqual(committed, [
+      ".agents/skills/tembiter-sync/SKILL.md",
+      ".claude/skills/tembiter-sync",
+      ".claude/skills/tembiter-sync/SKILL.md",
+      ".gitignore",
+      ".tembiter/config.json",
+    ]);
+    assert.equal(
+      gitText(["status", "--porcelain"], { cwd: project.repo, env: template.env }),
+      "A  unrelated.txt",
+    );
   });
 
   it("commits matching untracked config.json", () => {
@@ -470,7 +585,7 @@ describe("tembiter adopt", () => {
         .split("\n")
         .filter((line) => line.length > 0)
         .sort(),
-      [".gitignore", ".tembiter/config.json"],
+      [".agents/skills/tembiter-sync/SKILL.md", ".gitignore", ".tembiter/config.json"],
     );
   });
 

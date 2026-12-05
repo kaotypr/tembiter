@@ -320,13 +320,13 @@ async function handleAdopt(commandArgs: string[], ctx: CommandContext): Promise<
     afterFill(ctx);
     await confirmIfAvailable(
       ctx,
-      `Connect ${flags.project ?? "the current working directory"} to ${flags.template ?? "<template>"}@${flags.tag ?? "<tag>"} by writing .tembiter/config.json and committing the setup changes?`,
+      `Connect ${flags.project ?? "the current working directory"} to ${flags.template ?? "<template>"}@${flags.tag ?? "<tag>"} by writing .tembiter/config.json, installing the tembiter-sync skill, and committing the setup changes?`,
     );
     return run(flagArgs(flags));
   }
   await confirmIfAvailable(
     ctx,
-    `Connect ${flags.project ?? "the current working directory"} to ${flags.template ?? "<template>"}@${flags.tag ?? "<tag>"} by writing .tembiter/config.json and committing the setup changes?`,
+    `Connect ${flags.project ?? "the current working directory"} to ${flags.template ?? "<template>"}@${flags.tag ?? "<tag>"} by writing .tembiter/config.json, installing the tembiter-sync skill, and committing the setup changes?`,
   );
   return run(commandArgs);
 }

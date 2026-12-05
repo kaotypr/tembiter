@@ -11,6 +11,7 @@ import { ConfigError, readConfig } from "../format/config.js";
 import { ensureSyncGitignore } from "../format/gitignore.js";
 import { GitError, runGit } from "../git.js";
 import {
+  CATALOG,
   getCatalogEntry,
   knownSkillSummary,
   skillSourceDir,
@@ -227,14 +228,34 @@ export function installPackagedSkill(
   entry: CatalogEntry,
   target: string,
   progress: ProgressReporter,
-): void {
+): string[] {
   const withClaude = hasClaudeDir(target);
   progress.step(`Installing ${entry.id}…`);
   copySkill(entry, target);
+  const written = [join(AGENTS_SKILLS_DIR, entry.id)];
   if (withClaude) {
     progress.step(`Copying .claude/skills/${entry.id}…`);
     copyClaudeSkill(entry, target);
+    written.push(join(CLAUDE_SKILLS_DIR, entry.id));
   }
+  return written;
+}
+
+/**
+ * Install every project-purpose catalog skill. Returns the paths written,
+ * relative to `target`.
+ */
+export function installProjectSkills(
+  target: string,
+  progress: ProgressReporter,
+): string[] {
+  const written: string[] = [];
+  for (const entry of CATALOG) {
+    if (entry.purpose === "project") {
+      written.push(...installPackagedSkill(entry, target, progress));
+    }
+  }
+  return written;
 }
 
 export function installSkillFromFlags(

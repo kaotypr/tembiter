@@ -17,10 +17,9 @@ import {
   isGitUrl,
   runGit,
 } from "../git.js";
-import { CATALOG } from "../skills/catalog.js";
 import { createProgressReporter, type ProgressReporter } from "../ui/progress.js";
 import { CliError } from "./cli-error.js";
-import { installPackagedSkill } from "./skill-install.js";
+import { installProjectSkills } from "./skill-install.js";
 
 export const DEFAULT_COMMIT_MESSAGE = "Initial commit";
 
@@ -312,11 +311,7 @@ export function initFromFlags(
   if (ensureSyncGitignore(target)) {
     progress.step("Updating .gitignore…");
   }
-  for (const entry of CATALOG) {
-    if (entry.purpose === "project") {
-      installPackagedSkill(entry, target, progress);
-    }
-  }
+  installProjectSkills(target, progress);
   progress.step("Creating initial commit…");
   initRepository(target, message, env);
   progress.done(`Created project at ${target} from ${template}@${tag}.`);

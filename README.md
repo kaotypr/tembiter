@@ -59,7 +59,7 @@ npx tembiter init \
 
 ### Connect an existing project
 
-Use `adopt` when the project already exists. If the template already has version tags, pass `--tag`. It writes `.tembiter/config.json` and creates one new commit of `.tembiter/` (and `.gitignore` when the ignore line `.tembiter/sync/` is added). `.tembiter/config.json` stays tracked. It does not copy template files and does not rewrite project history.
+Use `adopt` when the project already exists. If the template already has version tags, pass `--tag`. It writes `.tembiter/config.json`, installs the `tembiter-sync` skill (see [Install a packaged skill](#install-a-packaged-skill)), and creates one new commit of `.tembiter/`, the installed skill, and `.gitignore` when the ignore line `.tembiter/sync/` is added. Anything else you had staged stays staged and out of that commit. `.tembiter/config.json` stays tracked. It does not copy template files and does not rewrite project history. Re-running adopt on a project that is already connected to the same tag installs or refreshes the skill and commits only if something changed.
 
 ```sh
 npx tembiter adopt \
@@ -81,7 +81,7 @@ If the template has no tags, omit `--tag`. adopt prints the project's first-comm
 
 ### Install a packaged skill
 
-Skills ship in this package. They are not scraped from a template. `init` installs `tembiter-sync` on its own; use `tembiter skill install` for a project connected with `adopt`, or to refresh an installed skill.
+Skills ship in this package. They are not scraped from a template. `init` and `adopt` install `tembiter-sync` on their own; use `tembiter skill install` to refresh an installed skill without making a commit.
 
 ```sh
 npx tembiter skill install \
@@ -104,11 +104,11 @@ If `<path>/.claude` already exists, tembiter creates `.claude/skills/` when need
 
 ### Later template updates
 
-After setup, later bumps are an **AI agent** workflow using the `tembiter-sync` skill that `init` or `skill install` put in the project. The agent creates a git worktree at `.tembiter/sync/<tag>` on branch `tembiter/sync-<tag>` from the project default/base branch, judges template vs project-specific changes there, and refreshes `.tembiter/config.json` inside that worktree. It does not merge into the user's current checkout. Optionally it may open an MR/PR from that branch if a git host is already configured.
+After setup, later bumps are an **AI agent** workflow using the `tembiter-sync` skill that `init` or `adopt` put in the project. The agent creates a git worktree at `.tembiter/sync/<tag>` on branch `tembiter/sync-<tag>` from the project default/base branch, judges template vs project-specific changes there, and refreshes `.tembiter/config.json` inside that worktree. It does not merge into the user's current checkout. Optionally it may open an MR/PR from that branch if a git host is already configured.
 
 The CLI is **setup only** (`init`, `adopt`, `skill install`). Setup commands ignore nested sync worktrees by adding `.tembiter/sync/` to `.gitignore`. The picker has no update command. Do not run the CLI for a later bump. There is no human update command.
 
-A project created with `init` already has `tembiter-sync`. For a project connected with `adopt`, install it with `tembiter skill install` before asking an agent to apply a later template tag.
+A project set up with `init` or `adopt` already has `tembiter-sync`, so an agent can apply a later template tag right away.
 
 `npm test` compiles the package and runs the tests.
 
