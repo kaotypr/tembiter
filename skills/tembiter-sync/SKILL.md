@@ -1,6 +1,6 @@
 ---
 name: tembiter-sync
-description: Bring a later template git tag into a connected project.
+description: Bring a later template git tag into a connected project. Use when the person asks to update or upgrade the project's template.
 ---
 
 # Apply template update
@@ -122,10 +122,11 @@ After the source bump is applied **only inside that worktree**:
   Keep `kind: "project"` and `template.identity`. Do not write format
   files outside `.tembiter/`.
 - If shipped skills changed with the bump, refresh `.agents/skills`
-  (overwrite the installed skill bodies) and refresh host symlinks
-  under `.claude/skills` when that host directory already exists. Do
-  not create `.claude` if it is absent. Do not skip this because a
-  human could run a CLI command.
+  (overwrite the installed skill bodies). When `.claude` already
+  exists, refresh `.claude/skills` as plain copies of `.agents/skills`
+  (replace any older symlink with a copy). Do not create `.claude` if
+  it is absent. Do not skip this because a human could run a CLI
+  command.
 
 ## Finish
 

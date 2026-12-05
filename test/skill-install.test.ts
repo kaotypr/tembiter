@@ -6,8 +6,8 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
-  readlinkSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -164,7 +164,7 @@ describe("tembiter skill install", () => {
     assert.equal(existsSync(join(template.repo, ".gitignore")), false);
   });
 
-  it("symlinks into .claude/skills when .claude already exists (T37)", () => {
+  it("copies into .claude/skills when .claude already exists (T37)", () => {
     const root = tempDir();
     const project = createRepo(root, "project", "project");
     mkdirSync(join(project.repo, ".claude"));
@@ -175,15 +175,57 @@ describe("tembiter skill install", () => {
     );
 
     assert.equal(result.status, 0, result.stderr);
-    const linkPath = join(project.repo, ".claude", "skills", "tembiter-sync");
+    const hostPath = join(project.repo, ".claude", "skills", "tembiter-sync");
     const destPath = join(project.repo, ".agents", "skills", "tembiter-sync");
-    assert.equal(lstatSync(linkPath).isSymbolicLink(), true);
-    assert.equal(readlinkSync(linkPath), "../../.agents/skills/tembiter-sync");
+    assert.equal(lstatSync(hostPath).isSymbolicLink(), false);
+    assert.equal(lstatSync(hostPath).isDirectory(), true);
     assert.equal(
-      readFileSync(join(linkPath, "SKILL.md"), "utf8"),
+      readFileSync(join(hostPath, "SKILL.md"), "utf8"),
       packagedSkillBody("tembiter-sync"),
     );
     assert.equal(existsSync(destPath), true);
+  });
+
+  it("replaces an older .claude/skills symlink with a copy", () => {
+    const root = tempDir();
+    const project = createRepo(root, "project", "project");
+    mkdirSync(join(project.repo, ".claude", "skills"), { recursive: true });
+    mkdirSync(join(project.repo, ".agents", "skills", "tembiter-sync"), { recursive: true });
+    const hostPath = join(project.repo, ".claude", "skills", "tembiter-sync");
+    symlinkSync("../../.agents/skills/tembiter-sync", hostPath);
+
+    const result = runCli(
+      ["skill", "install", "--skill", "tembiter-sync", "--path", project.repo],
+      project.env,
+    );
+
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(lstatSync(hostPath).isSymbolicLink(), false);
+    assert.equal(
+      readFileSync(join(hostPath, "SKILL.md"), "utf8"),
+      packagedSkillBody("tembiter-sync"),
+    );
+  });
+
+  it("refreshes a stale .claude/skills copy", () => {
+    const root = tempDir();
+    const project = createRepo(root, "project", "project");
+    const hostPath = join(project.repo, ".claude", "skills", "tembiter-sync");
+    mkdirSync(hostPath, { recursive: true });
+    writeFileSync(join(hostPath, "SKILL.md"), "stale host copy\n", "utf8");
+    writeFileSync(join(hostPath, "extra.md"), "left over\n", "utf8");
+
+    const result = runCli(
+      ["skill", "install", "--skill", "tembiter-sync", "--path", project.repo],
+      project.env,
+    );
+
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(
+      readFileSync(join(hostPath, "SKILL.md"), "utf8"),
+      packagedSkillBody("tembiter-sync"),
+    );
+    assert.equal(existsSync(join(hostPath, "extra.md")), false);
   });
 
   it("fails when a regular file already occupies the host skill path", () => {
@@ -192,7 +234,7 @@ describe("tembiter skill install", () => {
     mkdirSync(join(project.repo, ".claude", "skills"), { recursive: true });
     writeFileSync(
       join(project.repo, ".claude", "skills", "tembiter-sync"),
-      "not a symlink\n",
+      "a regular file\n",
       "utf8",
     );
 
@@ -203,10 +245,10 @@ describe("tembiter skill install", () => {
 
     assert.notEqual(result.status, 0);
     assert.notEqual(result.status, null);
-    assert.match(result.stderr, /not a symlink/);
+    assert.match(result.stderr, /not a directory/);
     assert.equal(
       readFileSync(join(project.repo, ".claude", "skills", "tembiter-sync"), "utf8"),
-      "not a symlink\n",
+      "a regular file\n",
     );
   });
 

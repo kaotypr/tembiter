@@ -3,7 +3,7 @@ import {
   existsSync,
   lstatSync,
   mkdirSync,
-  symlinkSync,
+  rmSync,
   unlinkSync,
 } from "node:fs";
 import { join, resolve } from "node:path";
@@ -17,7 +17,7 @@ import {
   type CatalogEntry,
 } from "../skills/catalog.js";
 import { createProgressReporter, type ProgressReporter } from "../ui/progress.js";
-import { CliError } from "./init.js";
+import { CliError } from "./cli-error.js";
 
 export type SkillInstallFlags = {
   help: boolean;
@@ -29,7 +29,6 @@ const FLAG_NAMES = new Set(["skill", "path"]);
 const AGENTS_SKILLS_DIR = join(".agents", "skills");
 const CLAUDE_DIR = ".claude";
 const CLAUDE_SKILLS_DIR = join(CLAUDE_DIR, "skills");
-const RELATIVE_SKILL_LINK_TARGET = join("..", "..", ".agents", "skills");
 
 export function printSkillInstallUsage(stream: NodeJS.WritableStream): void {
   stream.write("Usage:\n");
@@ -172,10 +171,11 @@ function copySkill(entry: CatalogEntry, target: string): void {
   const source = skillSourceDir(entry.id);
   const dest = join(target, AGENTS_SKILLS_DIR, entry.id);
   mkdirSync(join(target, AGENTS_SKILLS_DIR), { recursive: true });
-  cpSync(source, dest, { recursive: true, force: true });
+  rmSync(dest, { recursive: true, force: true });
+  cpSync(source, dest, { recursive: true });
 }
 
-function linkExists(path: string): boolean {
+function pathExists(path: string): boolean {
   try {
     lstatSync(path);
     return true;
@@ -184,43 +184,57 @@ function linkExists(path: string): boolean {
   }
 }
 
-function linkClaudeSkill(entry: CatalogEntry, target: string): boolean {
+function hasClaudeDir(target: string): boolean {
   const claudeRoot = join(target, CLAUDE_DIR);
-  if (!existsSync(claudeRoot)) {
+  if (!pathExists(claudeRoot)) {
     return false;
   }
-
-  const claudeStat = lstatSync(claudeRoot);
-  if (!claudeStat.isDirectory()) {
+  if (!lstatSync(claudeRoot).isDirectory()) {
     throw new CliError(
-      `${join(target, CLAUDE_DIR)} exists and is not a directory. Remove or rename it and retry.`,
-    );
-  }
-
-  const hostSkillsDir = join(target, CLAUDE_SKILLS_DIR);
-  mkdirSync(hostSkillsDir, { recursive: true });
-
-  const linkPath = join(hostSkillsDir, entry.id);
-  if (linkExists(linkPath)) {
-    const existing = lstatSync(linkPath);
-    if (!existing.isSymbolicLink()) {
-      throw new CliError(
-        `${join(CLAUDE_SKILLS_DIR, entry.id)} exists and is not a symlink. Remove or rename that file and retry.`,
-      );
-    }
-    unlinkSync(linkPath);
-  }
-
-  const linkTarget = join(RELATIVE_SKILL_LINK_TARGET, entry.id);
-  try {
-    symlinkSync(linkTarget, linkPath);
-  } catch (err) {
-    const detail = err instanceof Error ? err.message : String(err);
-    throw new CliError(
-      `Could not create symlink at ${join(CLAUDE_SKILLS_DIR, entry.id)} -> ${linkTarget}. This platform could not create a symlink. ${detail}`,
+      `${claudeRoot} exists and is not a directory. Remove or rename it and retry.`,
     );
   }
   return true;
+}
+
+function copyClaudeSkill(entry: CatalogEntry, target: string): void {
+  const hostSkillsDir = join(target, CLAUDE_SKILLS_DIR);
+  mkdirSync(hostSkillsDir, { recursive: true });
+
+  const hostPath = join(hostSkillsDir, entry.id);
+  if (pathExists(hostPath)) {
+    const existing = lstatSync(hostPath);
+    if (existing.isSymbolicLink()) {
+      unlinkSync(hostPath);
+    } else if (existing.isDirectory()) {
+      rmSync(hostPath, { recursive: true, force: true });
+    } else {
+      throw new CliError(
+        `${join(CLAUDE_SKILLS_DIR, entry.id)} exists and is not a directory. Remove or rename that file and retry.`,
+      );
+    }
+  }
+
+  cpSync(join(target, AGENTS_SKILLS_DIR, entry.id), hostPath, { recursive: true });
+}
+
+/**
+ * Copy a packaged skill into `<target>/.agents/skills/<id>`, and into
+ * `<target>/.claude/skills/<id>` when `.claude` already exists. Both are
+ * plain copies; an older symlink at the host path is replaced.
+ */
+export function installPackagedSkill(
+  entry: CatalogEntry,
+  target: string,
+  progress: ProgressReporter,
+): void {
+  const withClaude = hasClaudeDir(target);
+  progress.step(`Installing ${entry.id}…`);
+  copySkill(entry, target);
+  if (withClaude) {
+    progress.step(`Copying .claude/skills/${entry.id}…`);
+    copyClaudeSkill(entry, target);
+  }
 }
 
 export function installSkillFromFlags(
@@ -241,12 +255,7 @@ export function installSkillFromFlags(
   if (ensureSyncGitignore(target)) {
     progress.step("Updating .gitignore…");
   }
-  progress.step(`Installing ${entry.id} into ${target}…`);
-  copySkill(entry, target);
-  if (existsSync(join(target, CLAUDE_DIR))) {
-    progress.step(`Linking .claude/skills/${entry.id}…`);
-  }
-  linkClaudeSkill(entry, target);
+  installPackagedSkill(entry, target, progress);
   progress.done(`Installed ${entry.id} at ${join(target, AGENTS_SKILLS_DIR, entry.id)}.`);
 }
 

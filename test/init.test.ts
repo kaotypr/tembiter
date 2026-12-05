@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
+  existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -13,6 +15,11 @@ import { afterEach, describe, it } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { readConfig, templateConfig, writeConfig } from "../src/format/config.js";
 import { gitText, runGit } from "../src/git.js";
+import { packageRoot } from "../src/skills/catalog.js";
+
+function packagedSkillBody(id: string): string {
+  return readFileSync(join(packageRoot(), "skills", id, "SKILL.md"), "utf8");
+}
 
 const cliPath = join(dirname(fileURLToPath(import.meta.url)), "..", "src", "cli.js");
 
@@ -145,6 +152,69 @@ describe("tembiter init", () => {
       gitText(["show", "HEAD:.gitignore"], { cwd: target, env: fixture.env }),
       /^\.tembiter\/sync\/$/m,
     );
+  });
+
+  it("installs and commits the tembiter-sync skill", () => {
+    const root = tempDir();
+    const fixture = createTemplateFixture(root);
+    const target = join(root, "project");
+
+    const result = runCli(
+      ["init", "--template", fixture.repo, "--target", target, "--tag", fixture.tag],
+      fixture.env,
+    );
+
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(
+      readFileSync(join(target, ".agents", "skills", "tembiter-sync", "SKILL.md"), "utf8"),
+      packagedSkillBody("tembiter-sync"),
+    );
+    assert.equal(existsSync(join(target, ".claude")), false);
+    const committed = gitText(["ls-tree", "-r", "--name-only", "HEAD"], {
+      cwd: target,
+      env: fixture.env,
+    }).split("\n");
+    assert.ok(committed.includes(".agents/skills/tembiter-sync/SKILL.md"));
+    assert.equal(gitText(["status", "--porcelain"], { cwd: target, env: fixture.env }), "");
+  });
+
+  it("copies tembiter-sync into .claude/skills and replaces a bundled copy", () => {
+    const root = tempDir();
+    const home = join(root, "home");
+    mkdirSync(home);
+    const env = gitTestEnv(home);
+    const repo = join(root, "template");
+    const bundled = join(repo, ".agents", "skills", "tembiter-sync");
+    mkdirSync(bundled, { recursive: true });
+    writeFileSync(join(bundled, "SKILL.md"), "bundled by the template\n", "utf8");
+    mkdirSync(join(repo, ".claude", "skills", "tembiter-sync"), { recursive: true });
+    writeFileSync(
+      join(repo, ".claude", "skills", "tembiter-sync", "SKILL.md"),
+      "bundled by the template\n",
+      "utf8",
+    );
+    writeConfig(repo, templateConfig());
+    runGit(["init"], { cwd: repo, env });
+    runGit(["add", "-A"], { cwd: repo, env });
+    runGit(["commit", "-m", "template commit"], { cwd: repo, env });
+    runGit(["tag", "v1.0.0"], { cwd: repo, env });
+    const target = join(root, "project");
+
+    const result = runCli(
+      ["init", "--template", repo, "--target", target, "--tag", "v1.0.0"],
+      env,
+    );
+
+    assert.equal(result.status, 0, result.stderr);
+    const expected = packagedSkillBody("tembiter-sync");
+    assert.equal(
+      readFileSync(join(target, ".agents", "skills", "tembiter-sync", "SKILL.md"), "utf8"),
+      expected,
+    );
+    const hostPath = join(target, ".claude", "skills", "tembiter-sync");
+    assert.equal(lstatSync(hostPath).isSymbolicLink(), false);
+    assert.equal(readFileSync(join(hostPath, "SKILL.md"), "utf8"), expected);
+    assert.equal(gitText(["status", "--porcelain"], { cwd: target, env }), "");
   });
 
   it("overrides the first-commit message with --message", () => {

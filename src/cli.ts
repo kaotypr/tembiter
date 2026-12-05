@@ -275,13 +275,13 @@ async function handleInit(commandArgs: string[], ctx: CommandContext): Promise<n
     afterFill(ctx);
     await confirmIfAvailable(
       ctx,
-      `Create project at ${flags.target ?? "<target>"} from ${flags.template ?? "<template>"}@${flags.tag ?? "<tag>"}, write .tembiter/config.json and .gitignore, then create the initial commit "${flags.message ?? "Initial commit"}"?`,
+      `Create project at ${flags.target ?? "<target>"} from ${flags.template ?? "<template>"}@${flags.tag ?? "<tag>"}, write .tembiter/config.json and .gitignore, install the tembiter-sync skill, then create the initial commit "${flags.message ?? "Initial commit"}"?`,
     );
     return run(flagArgs(flags));
   }
   await confirmIfAvailable(
     ctx,
-    `Create project at ${flags.target ?? "<target>"} from ${flags.template ?? "<template>"}@${flags.tag ?? "<tag>"}, write .tembiter/config.json and .gitignore, then create the initial commit "${flags.message ?? "Initial commit"}"?`,
+    `Create project at ${flags.target ?? "<target>"} from ${flags.template ?? "<template>"}@${flags.tag ?? "<tag>"}, write .tembiter/config.json and .gitignore, install the tembiter-sync skill, then create the initial commit "${flags.message ?? "Initial commit"}"?`,
   );
   return run(commandArgs);
 }
