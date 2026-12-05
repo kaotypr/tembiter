@@ -13,7 +13,8 @@ import {
 import { ensureSyncGitignore, GITIGNORE_FILE, needsSyncGitignore } from "../format/gitignore.js";
 import { GitError, gitConfigGet, gitText, isGitUrl, runGit } from "../git.js";
 import { createProgressReporter, type ProgressReporter } from "../ui/progress.js";
-import { CliError } from "./init.js";
+import { CliError } from "./cli-error.js";
+import { installProjectSkills } from "./skill-install.js";
 
 export function defaultAdoptMessage(identity: string, tag: string): string {
   return `Connect tembiter to ${identity}@${tag}`;
@@ -39,7 +40,7 @@ export function printAdoptUsage(stream: NodeJS.WritableStream): void {
   );
   stream.write("\n");
   stream.write(
-    "Bind an existing project git repository to a tagged template without copying template files.\n",
+    "Bind an existing project git repository to a tagged template without copying template files, and install the tembiter-sync skill.\n",
   );
   stream.write(
     "When the template has no tags, omit --tag. adopt prints first-commit-date assistance and a suggested git tag command; it does not write .tembiter/ or create the tag.\n",
@@ -402,27 +403,49 @@ function resolveProjectRoot(projectArg: string, env: NodeJS.ProcessEnv): string 
   return toplevel.stdout.toString("utf8").trim();
 }
 
-function tembiterIsDirty(projectRoot: string, env: NodeJS.ProcessEnv): boolean {
-  const status = gitText(["status", "--porcelain", "--untracked-files=all", "--", CONFIG_DIR], {
-    cwd: projectRoot,
-    env,
-  });
-  return status.length > 0;
+function changedPaths(
+  projectRoot: string,
+  paths: string[],
+  env: NodeJS.ProcessEnv,
+): string[] {
+  return paths.filter((path) =>
+    gitText(["status", "--porcelain", "--untracked-files=all", "--", path], {
+      cwd: projectRoot,
+      env,
+    }).length > 0,
+  );
 }
 
+/**
+ * Commit only `paths`, leaving anything else the person staged untouched.
+ * `git commit --only` cannot commit a path whose type changed (an old
+ * .claude/skills symlink replaced by a copied directory), so the commit is
+ * built from a temporary index that starts at HEAD.
+ */
 function commitTembiter(
   projectRoot: string,
   message: string,
   env: NodeJS.ProcessEnv,
-  gitignoreChanged: boolean,
+  paths: string[],
 ): void {
   requireGitIdentity(projectRoot, env);
-  const paths = gitignoreChanged ? [CONFIG_DIR, GITIGNORE_FILE] : [CONFIG_DIR];
-  runGit(["add", "--", ...paths], { cwd: projectRoot, env });
-  runGit(["commit", "--only", "-m", message, "--", ...paths], {
-    cwd: projectRoot,
-    env,
-  });
+  const indexDir = mkdtempSync(join(tmpdir(), "tembiter-adopt-index-"));
+  try {
+    const indexEnv = { ...env, GIT_INDEX_FILE: join(indexDir, "index") };
+    const hasHead = runGit(["rev-parse", "--verify", "--quiet", "HEAD"], {
+      cwd: projectRoot,
+      env,
+      allowFailure: true,
+    }).status === 0;
+    if (hasHead) {
+      runGit(["read-tree", "HEAD"], { cwd: projectRoot, env: indexEnv });
+    }
+    runGit(["add", "-A", "--", ...paths], { cwd: projectRoot, env: indexEnv });
+    runGit(["commit", "-m", message], { cwd: projectRoot, env: indexEnv });
+  } finally {
+    rmSync(indexDir, { recursive: true, force: true });
+  }
+  runGit(["add", "-A", "--", ...paths], { cwd: projectRoot, env });
 }
 
 function assertCompatibleConfig(
@@ -512,15 +535,17 @@ export function adoptFromFlags(
     writeConfig(projectRoot, projectConfig(template, resolvedTag));
   }
 
-  if (tembiterIsDirty(projectRoot, env)) {
+  const skillPaths = installProjectSkills(projectRoot, progress);
+  const changed = changedPaths(projectRoot, [CONFIG_DIR, ...skillPaths], env);
+  if (changed.length > 0) {
     const message = flags.message ?? defaultAdoptMessage(template, resolvedTag);
-    const gitignoreChanged = needsSyncGitignore(projectRoot);
-    if (gitignoreChanged) {
+    if (needsSyncGitignore(projectRoot)) {
       progress.step("Updating .gitignore…");
+      ensureSyncGitignore(projectRoot);
+      changed.push(GITIGNORE_FILE);
     }
     progress.step("Creating commit…");
-    ensureSyncGitignore(projectRoot);
-    commitTembiter(projectRoot, message, env, gitignoreChanged);
+    commitTembiter(projectRoot, message, env, changed);
   }
   progress.done(`Connected ${projectRoot} to ${template}@${resolvedTag}.`);
 }

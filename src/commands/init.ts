@@ -18,20 +18,12 @@ import {
   runGit,
 } from "../git.js";
 import { createProgressReporter, type ProgressReporter } from "../ui/progress.js";
+import { CliError } from "./cli-error.js";
+import { installProjectSkills } from "./skill-install.js";
 
 export const DEFAULT_COMMIT_MESSAGE = "Initial commit";
 
-export class CliError extends Error {
-  readonly exitCode: number;
-  readonly showUsage: boolean;
-
-  constructor(message: string, options: { exitCode?: number; showUsage?: boolean } = {}) {
-    super(message);
-    this.name = "CliError";
-    this.exitCode = options.exitCode ?? 1;
-    this.showUsage = options.showUsage ?? false;
-  }
-}
+export { CliError };
 
 export type InitFlags = {
   help: boolean;
@@ -49,7 +41,8 @@ export function printInitUsage(stream: NodeJS.WritableStream): void {
     "  tembiter init --template <path-or-url> --target <dir> --tag <git-tag> [--message <text>]\n",
   );
   stream.write("\n");
-  stream.write("Copy a template git tag into a new project repository.\n");
+  stream.write("Copy a template git tag into a new project repository and install\n");
+  stream.write("the tembiter-sync skill into it.\n");
   stream.write("\n");
   stream.write("Flags:\n");
   stream.write("  --template  Local git repository path or git URL (file:// allowed)\n");
@@ -318,6 +311,7 @@ export function initFromFlags(
   if (ensureSyncGitignore(target)) {
     progress.step("Updating .gitignore…");
   }
+  installProjectSkills(target, progress);
   progress.step("Creating initial commit…");
   initRepository(target, message, env);
   progress.done(`Created project at ${target} from ${template}@${tag}.`);
